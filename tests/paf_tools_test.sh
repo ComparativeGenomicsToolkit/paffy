@@ -31,6 +31,11 @@ paffy view -i ${working_dir}/output.paf ${working_dir}/*.fa -s -t -u 0.74 -v 530
 echo "paffy invert minimum local alignment identity"
 paffy invert -i ${working_dir}/output.paf | paffy view ${working_dir}/*.fa -s -t -u 0.74 -v 530000
 
+# paffy invert inverts each cigar as text rather than as parsed ops, so check inverting twice gives back the
+# alignments exactly as paffy writes them once it has parsed them (paffy filter, which passes everything by default)
+echo "paffy invert twice gives back the alignments"
+paffy invert -i ${working_dir}/output.paf | paffy invert | cmp - <(paffy filter -i ${working_dir}/output.paf)
+
 # Run paffy view with chain
 echo "paffy chain minimum local alignment identity"
 paffy chain -i ${working_dir}/output.paf | paffy view ${working_dir}/*.fa -s -t -u 0.74 -v 530000
