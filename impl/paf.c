@@ -199,6 +199,12 @@ Paf *paf_parse(char *paf_string, bool parse_cigar_string) {
             if(parse_cigar_string) {
                 paf->cigar = cigar_parse(value);
             } else {
+                if(paf->cigar_string != NULL) {
+                    // the last of repeated cg tags wins, as when parsing, but parsing also error aborts on an
+                    // earlier one that is malformed, so do too: a record is then rejected whichever way it is read
+                    cigar_destruct(cigar_parse(paf->cigar_string));
+                    free(paf->cigar_string);
+                }
                 paf->cigar_string = stString_copy(value);
             }
         } else if(tag0 == 't' && tag1 == 'l') {
@@ -459,7 +465,7 @@ char *paf_print(Paf *paf) {
     return buf;
 }
 
-void paf_check(Paf *paf) {
+static void paf_check_coordinates(Paf *paf) {
     if(paf->query_start < 0 || paf->query_start >= paf->query_length) {
         st_errAbort("Paf query start coordinates are invalid, %s", paf_print(paf));
     }
@@ -472,6 +478,22 @@ void paf_check(Paf *paf) {
     if(paf->target_start > paf->target_end || paf->target_end > paf->target_length) {
         st_errAbort("Paf target end coordinates are invalid, %s", paf_print(paf));
     }
+}
+
+// Check that the query and target bases the cigar aligns, i and j, match the alignment's coordinates
+static void paf_check_cigar_bases(Paf *paf, int64_t i, int64_t j) {
+    if(i != paf->query_end - paf->query_start) {
+        st_errAbort("Paf cigar alignment does not match query length: %" PRIi64 " vs. %" PRIi64 " %s", i,
+                    paf->query_end - paf->query_start, paf_print(paf));
+    }
+    if(j != paf->target_end - paf->target_start) {
+        st_errAbort("Paf cigar alignment does not match target length: %" PRIi64 " vs. %" PRIi64 " %s", j,
+                    paf->target_end - paf->target_start, paf_print(paf));
+    }
+}
+
+void paf_check(Paf *paf) {
+    paf_check_coordinates(paf);
     if(paf->cigar != NULL) {
         // Check that cigar alignment, if present, matches the alignment:
         int64_t i=0, j=0;
@@ -484,13 +506,92 @@ void paf_check(Paf *paf) {
                 j += r->length;
             }
         }
-        if(i != paf->query_end - paf->query_start) {
-            st_errAbort("Paf cigar alignment does not match query length: %" PRIi64 " vs. %" PRIi64 " %s", i,
-                        paf->query_end - paf->query_start, paf_print(paf));
+        paf_check_cigar_bases(paf, i, j);
+    }
+}
+
+/*
+ * Sum the query and target bases a cigar string aligns, without parsing it into a Cigar. Returns false if the string
+ * is not exactly what paf_write prints for cigar_parse's reading of it: if it is empty (which cigar_parse reads as no
+ * cigar), if a length is missing, has a leading zero or is too big for a CigarRecord (16 digits always fit in its 56
+ * bits), or if there is anything but the five ops between the lengths, including digits left at the end with no op.
+ */
+static bool cigar_string_bases(const char *cigar_string, int64_t *query_bases, int64_t *target_bases) {
+    const char *s = cigar_string;
+    if(*s == '\0') {
+        return false;
+    }
+    int64_t i = 0, j = 0;
+    while(*s != '\0') {
+        const char *digits = s;
+        int64_t length = 0;
+        while(*s >= '0' && *s <= '9') {
+            length = length * 10 + (*s++ - '0');
         }
-        if(j != paf->target_end - paf->target_start) {
-            st_errAbort("Paf cigar alignment does not match target length: %" PRIi64 " vs. %" PRIi64 " %s", j,
-                        paf->target_end - paf->target_start, paf_print(paf));
+        int64_t n = s - digits;
+        if(n == 0 || n > 16 || (n > 1 && digits[0] == '0')) {
+            return false;
+        }
+        switch(*s++) {
+            case 'M': case '=': case 'X': i += length; j += length; break;
+            case 'I': i += length; break;
+            case 'D': j += length; break;
+            default: return false;
+        }
+    }
+    *query_bases = i;
+    *target_bases = j;
+    return true;
+}
+
+void paf_check_or_parse_cigar(Paf *paf) {
+    int64_t i, j;
+    if(paf->cigar_string == NULL) {
+        return;
+    }
+    if(cigar_string_bases(paf->cigar_string, &i, &j)) {
+        paf_check_cigar_bases(paf, i, j);
+    } else {
+        paf->cigar = cigar_parse(paf->cigar_string);
+        free(paf->cigar_string);
+        paf->cigar_string = NULL;
+    }
+}
+
+static void reverse_chars(char *s, int64_t length) {
+    for(int64_t i = 0, j = length - 1; i < j; i++, j--) {
+        char c = s[i];
+        s[i] = s[j];
+        s[j] = c;
+    }
+}
+
+// A query insert becomes a delete and vice versa
+static char invert_op(char c) {
+    return c == 'I' ? 'D' : (c == 'D' ? 'I' : c);
+}
+
+void paf_invert_with_cigar_string(Paf *paf) {
+    paf_invert(paf);
+    if(paf->cigar != NULL || paf->cigar_string == NULL) {
+        return;
+    }
+    char *s = paf->cigar_string;
+    int64_t length = strlen(s);
+    for(int64_t i = 0; i < length; i++) {
+        s[i] = invert_op(s[i]);
+    }
+    if(!paf->same_strand) {
+        // On the opposite strand the ops also run the other way: reversing the whole string puts them in the new
+        // order, each op now ahead of its length's digits written backwards ("12=3X" becomes "X3=21"), so reversing
+        // each op together with the digits after it ("X3", "=21") puts it back as length then op ("3X12=")
+        reverse_chars(s, length);
+        int64_t op_start = 0;
+        for(int64_t i = 1; i <= length; i++) {
+            if(i == length || !(s[i] >= '0' && s[i] <= '9')) {
+                reverse_chars(s + op_start, i - op_start);
+                op_start = i;
+            }
         }
     }
 }

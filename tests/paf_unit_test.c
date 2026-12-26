@@ -392,6 +392,73 @@ static void test_paf_invert_double(CuTest *tc) {
     paf_destruct(paf);
 }
 
+/* ---- 7b. Cigars kept as strings (paffy dechunk and invert) ---- */
+
+static void test_paf_check_or_parse_cigar(CuTest *tc) {
+    /* a cigar already as paf_write prints it is kept as the string */
+    Paf *paf = parse_str("q\t100\t10\t18\t+\tt\t200\t20\t27\t5\t10\t60\tcg:Z:5M3I2D", 0);
+    paf_check_or_parse_cigar(paf);
+    CuAssertTrue(tc, paf->cigar == NULL);
+    CuAssertStrEquals(tc, "5M3I2D", paf->cigar_string);
+    paf_destruct(paf);
+
+    /* anything else is parsed, so it is written back as reading it parsed would have: here without the leading zero,
+     * with the op that had no length given one of 0, and with the empty cigar dropped */
+    const char *records[] = { "q\t100\t10\t18\t+\tt\t200\t20\t27\t5\t10\t60\tcg:Z:05M3I2D",
+                              "q\t100\t10\t18\t+\tt\t200\t20\t27\t5\t10\t60\tcg:Z:M5M3I2D",
+                              "q\t100\t10\t10\t+\tt\t200\t20\t20\t5\t10\t60\tcg:Z:" };
+    for (int64_t i = 0; i < 3; i++) {
+        Paf *parsed = parse_str(records[i], 1);
+        paf = parse_str(records[i], 0);
+        paf_check_or_parse_cigar(paf);
+        CuAssertTrue(tc, paf->cigar_string == NULL);
+        char *expected = paf_print(parsed), *got = paf_print(paf);
+        CuAssertStrEquals(tc, expected, got);
+        free(expected); free(got);
+        paf_destruct(parsed);
+        paf_destruct(paf);
+    }
+
+    /* repeated cg tags: the last wins, as when parsing */
+    paf = parse_str("q\t100\t10\t18\t+\tt\t200\t20\t27\t5\t10\t60\tcg:Z:8M\tcg:Z:5M3I2D", 0);
+    CuAssertStrEquals(tc, "5M3I2D", paf->cigar_string);
+    paf_destruct(paf);
+}
+
+static void test_paf_invert_with_cigar_string(CuTest *tc) {
+    /* Inverting the cigar as a string must give exactly what parsing it, inverting the ops and printing them does,
+     * which is what paffy invert wrote before it kept cigars as strings */
+    const char *cigars[] = { "5M3I2D4=1X", "1X", "3I", "4D", "12=1I1D7=", "0M5=", "1555=4I46=1X8289=1X1105=2D3893=",
+                             "100000=1X99999=", "05=3I", "M5=", "" };
+    for (int64_t i = 0; i < 11; i++) {
+        for (int64_t same_strand = 0; same_strand < 2; same_strand++) {
+            Cigar *c = cigar_parse((char *)cigars[i]);
+            int64_t query_bases = 0, target_bases = 0;
+            for (int64_t k = 0; k < cigar_count(c); k++) {
+                CigarRecord *r = cigar_get(c, k);
+                query_bases += r->op != query_delete ? r->length : 0;
+                target_bases += r->op != query_insert ? r->length : 0;
+            }
+            cigar_destruct(c);
+            char *record = stString_print("q\t1000000\t10\t%" PRIi64 "\t%c\tt\t1000000\t20\t%" PRIi64 "\t5\t10\t60\ttp:A:P\t"
+                                          "cg:Z:%s", 10 + query_bases, same_strand ? '+' : '-', 20 + target_bases,
+                                          cigars[i]);
+            Paf *parsed = parse_str(record, 1);
+            paf_invert(parsed);
+            paf_check(parsed);
+            Paf *paf = parse_str(record, 0);
+            paf_check_or_parse_cigar(paf);
+            paf_invert_with_cigar_string(paf);
+            paf_check(paf);
+            char *expected = paf_print(parsed), *got = paf_print(paf);
+            CuAssertStrEquals(tc, expected, got);
+            free(expected); free(got); free(record);
+            paf_destruct(parsed);
+            paf_destruct(paf);
+        }
+    }
+}
+
 /* ---- 8. Aligned base count ---- */
 
 static void test_aligned_bases(CuTest *tc) {
@@ -1102,6 +1169,8 @@ CuSuite *addPafUnitTestSuite(void) {
     SUITE_ADD_TEST(suite, test_paf_invert_same_strand);
     SUITE_ADD_TEST(suite, test_paf_invert_opposite_strand);
     SUITE_ADD_TEST(suite, test_paf_invert_double);
+    SUITE_ADD_TEST(suite, test_paf_check_or_parse_cigar);
+    SUITE_ADD_TEST(suite, test_paf_invert_with_cigar_string);
     SUITE_ADD_TEST(suite, test_aligned_bases);
     SUITE_ADD_TEST(suite, test_paf_trim_ends_zero);
     SUITE_ADD_TEST(suite, test_paf_trim_ends_same_strand);

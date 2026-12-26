@@ -187,6 +187,23 @@ void paf_check(Paf *paf);
 void paf_invert(Paf *paf);
 
 /*
+ * For a paf read with parse_cigar_string=0 by a tool that rewrites its names, coordinates or orientation but not its
+ * alignment, such as paffy dechunk and invert. If the cigar string is exactly what paf_write prints for its parse --
+ * each op a decimal length without a leading zero and then M, I, D, = or X -- it is kept as it is, and checked, as
+ * paf_check would check the parsed cigar, against how many query and target bases the alignment spans, which such a
+ * tool does not change (dechunk moves both ends of each by the same amount, invert swaps them as it swaps I and D).
+ * Otherwise it is parsed, which rewrites it in that form or error aborts just as reading the paf with
+ * parse_cigar_string=1 would have, and is left for paf_check. Either way the paf is then written as the same bytes as
+ * if it had been read parsed, without building and re-printing every op, which was most of those tools' work.
+ */
+void paf_check_or_parse_cigar(Paf *paf);
+
+/*
+ * As paf_invert, but also inverts a cigar kept as a string by paf_check_or_parse_cigar.
+ */
+void paf_invert_with_cigar_string(Paf *paf);
+
+/*
  * Read all the pafs from a file in order.
  */
 stList *read_pafs(FILE *paf_file, bool parse_cigar_string);

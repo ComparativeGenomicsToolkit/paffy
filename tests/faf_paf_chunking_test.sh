@@ -42,6 +42,10 @@ lastz ${working_dir}/mPanPan1_XY_1_5000000.fa[multiple][nameparse=darkspace] ${w
 echo "Dechunking"
 paffy dechunk -i ${working_dir}/lastz.paf > ${working_dir}/lastz_dechunked.paf
 
+# paffy dechunk keeps each cigar as the text it was read as rather than parse and print it again, so check it writes the
+# alignments exactly as paffy does once it has parsed them (paffy filter, which passes everything by default)
+paffy filter -i ${working_dir}/lastz_dechunked.paf | cmp - ${working_dir}/lastz_dechunked.paf
+
 # Remove dupes caused by overlaps
 echo "Deduping"
 paffy dedupe -i ${working_dir}/lastz_dechunked.paf > ${working_dir}/lastz_dechunked_dedupe.paf
