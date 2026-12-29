@@ -10,6 +10,7 @@ CuSuite* addFastaExtractTestSuite(void);
 CuSuite* addFastaChunkAndMergeTestSuite(void);
 CuSuite* addPafSplitFileTestSuite(void);
 CuSuite* addPafUnitTestSuite(void);
+CuSuite* addPafUpconvertTestSuite(void);
 
 int cactusPafRunAllTests(void) {
     CuString *output = CuStringNew();
@@ -20,6 +21,7 @@ int cactusPafRunAllTests(void) {
     CuSuiteAddSuite(suite, addPafTestSuite());
     CuSuiteAddSuite(suite, addPafSplitFileTestSuite());
     CuSuiteAddSuite(suite, addPafUnitTestSuite());
+    CuSuiteAddSuite(suite, addPafUpconvertTestSuite());
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);
     CuSuiteDetails(suite, output);
