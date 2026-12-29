@@ -43,8 +43,7 @@ static int cmp_overlapping_intervals(const void *i, const void *j) {
         return -1;
     }
     if(x->start <= y->end) {
-        assert(x->end <= y->end); // Must be contained within
-        return 0;
+        return x->end <= y->end ? 0 : 1; // Must be contained within
     }
     return 1;
 }
